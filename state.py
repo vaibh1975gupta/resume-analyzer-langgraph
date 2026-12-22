@@ -5,9 +5,9 @@ class ResumeState(TypedDict):
     resume_text: str
     job_description: str
 
-    resume_analysis: dict
-    job_analysis: dict
-    match_analysis: dict
+    resume_analysis: str
+    job_analysis: str
+    match_analysis: str
 
     ats_score: int
     improvement_plan: str

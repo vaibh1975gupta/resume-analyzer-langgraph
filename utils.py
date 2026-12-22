@@ -1,38 +1,37 @@
 from io import BytesIO
+import re
+from xml.sax.saxutils import escape
 
 from pypdf import PdfReader
 from reportlab.lib.pagesizes import A4
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
-from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
 
-
-def extract_resume_text(uploaded_file):
-    """
-    Extract text from uploaded PDF resume.
-    """
-
+def extract_resume_text(uploaded_file) -> str:
+    """Extract text from an uploaded PDF resume."""
     reader = PdfReader(uploaded_file)
-
-    text = ""
+    pages = []
 
     for page in reader.pages:
         page_text = page.extract_text()
-
         if page_text:
-            text += page_text + "\n"
+            pages.append(page_text)
 
-    return text.strip()
+    return "\n".join(pages).strip()
 
 
-def create_resume_pdf(resume_text):
-    """
-    Convert improved resume text into a PDF.
-    """
+def _markdown_inline_to_reportlab(text: str) -> str:
+    """Escape XML characters and convert basic Markdown bold/italic to ReportLab tags."""
+    safe = escape(text)
+    safe = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", safe)
+    safe = re.sub(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)", r"<i>\1</i>", safe)
+    return safe
 
+
+def create_resume_pdf(resume_text: str) -> BytesIO:
+    """Convert improved resume text (including Markdown) into a clean PDF."""
     buffer = BytesIO()
-
-   
 
     doc = SimpleDocTemplate(
         buffer,
@@ -44,27 +43,55 @@ def create_resume_pdf(resume_text):
     )
 
     styles = getSampleStyleSheet()
-
-    style = styles["Normal"]
-    style.fontName = "Helvetica"
-    style.fontSize = 10
-    style.leading = 14
+    body_style = ParagraphStyle(
+        "ResumeBody",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=10,
+        leading=14,
+    )
+    heading_style = ParagraphStyle(
+        "ResumeHeading",
+        parent=styles["Heading2"],
+        fontName="Helvetica-Bold",
+        fontSize=12,
+        leading=16,
+        spaceBefore=8,
+        spaceAfter=4,
+    )
+    bullet_style = ParagraphStyle(
+        "ResumeBullet",
+        parent=body_style,
+        leftIndent=14,
+        firstLineIndent=-8,
+    )
 
     story = []
 
-    for line in resume_text.split("\n"):
-        line = line.strip()
+    for raw_line in resume_text.splitlines():
+        line = raw_line.strip()
+        if not line or re.fullmatch(r"[-*_]{3,}", line):
+            continue
 
-        if line:
+        heading_match = re.match(r"^#{1,6}\s+(.*)$", line)
+        bullet_match = re.match(r"^[-*•]\s+(.*)$", line)
+
+        if heading_match:
             story.append(
-                Paragraph(line, style)
+                Paragraph(_markdown_inline_to_reportlab(heading_match.group(1)), heading_style)
             )
+        elif bullet_match:
             story.append(
-                Spacer(1, 6)
+                Paragraph(
+                    f"&bull; {_markdown_inline_to_reportlab(bullet_match.group(1))}",
+                    bullet_style,
+                )
             )
+            story.append(Spacer(1, 4))
+        else:
+            story.append(Paragraph(_markdown_inline_to_reportlab(line), body_style))
+            story.append(Spacer(1, 5))
 
     doc.build(story)
-
     buffer.seek(0)
-
     return buffer

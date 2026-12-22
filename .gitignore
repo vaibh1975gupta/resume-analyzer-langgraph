@@ -7,8 +7,17 @@ wheels/
 *.egg-info
 
 # Virtual environments
-.venv
-# Environment variables
+.venv/
+venv/
+
+# Environment variables & secrets
 .env
 .env.*
 !.env.example
+.streamlit/secrets.toml
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+*.log

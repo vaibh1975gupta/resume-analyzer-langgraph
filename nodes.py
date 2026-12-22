@@ -1,57 +1,70 @@
 import os
+import re
+from functools import lru_cache
 
 from dotenv import load_dotenv
-from langchain_groq import ChatGroq
+from langchain_google_genai import ChatGoogleGenerativeAI
 
 from state import ResumeState
 from prompts import (
     resume_prompt,
     job_prompt,
     match_prompt,
+    ats_score_prompt,
     improvement_prompt,
     final_prompt,
     improved_resume_prompt,
 )
 
-
 load_dotenv()
 
 
 # --------------------------------------------------
-# LLM
+# LLM Initialization
 # --------------------------------------------------
 
-model = ChatGroq(
-    model="openai/gpt-oss-20b",
-    temperature=0.2,
-    api_key=os.getenv("GROQ_API_KEY"),
-)
+def _resolve_gemini_api_key() -> str:
+    api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if not api_key:
+        try:
+            import streamlit as st
+            api_key = st.secrets.get("GEMINI_API_KEY") or st.secrets.get("GOOGLE_API_KEY")
+        except Exception:
+            api_key = None
+
+    if not api_key:
+        raise ValueError(
+            "GEMINI_API_KEY (or GOOGLE_API_KEY) is not set. Add it to your .env file or Streamlit secrets."
+        )
+    return api_key
+
+
+@lru_cache(maxsize=1)
+def get_model() -> ChatGoogleGenerativeAI:
+    return ChatGoogleGenerativeAI(
+        model="gemini-2.5-flash",
+        temperature=0.2,
+        google_api_key=_resolve_gemini_api_key(),
+    )
 # --------------------------------------------------
-# Helper: Extract text from Google Generative AI response
+# Helper: Normalize LLM response content to string
 # --------------------------------------------------
 
-def get_response_text(response):
+def get_response_text(response) -> str:
     content = response.content
 
-    # Normal string response
     if isinstance(content, str):
         return content
 
-    # Google Generative AI structured/list response
     if isinstance(content, list):
         parts = []
-
         for item in content:
-
             if isinstance(item, str):
                 parts.append(item)
-
             elif isinstance(item, dict):
                 text = item.get("text")
-
                 if text:
                     parts.append(text)
-
         return "\n".join(parts)
 
     return str(content)
@@ -61,111 +74,65 @@ def get_response_text(response):
 # Node 1: Analyze Resume
 # --------------------------------------------------
 
-def analyze_resume(state: ResumeState):
+def analyze_resume(state: ResumeState) -> dict:
+    chain = resume_prompt | get_model()
+    resume_text = state.get("improved_resume") or state["resume_text"]
 
-    chain = resume_prompt | model
-
-    resume_text = state["resume_text"]
-
-    # If an improved resume exists,
-    # analyze the improved version
-    if state.get("improved_resume"):
-        resume_text = state["improved_resume"]
-
-    response = chain.invoke({
-        "resume_text": resume_text
-    })
-
-    return {
-        "resume_analysis": get_response_text(response)
-    }
+    response = chain.invoke({"resume_text": resume_text})
+    return {"resume_analysis": get_response_text(response)}
 
 
 # --------------------------------------------------
 # Node 2: Analyze Job Description
 # --------------------------------------------------
 
-def analyze_job(state: ResumeState):
+def analyze_job(state: ResumeState) -> dict:
+    chain = job_prompt | get_model()
 
-    chain = job_prompt | model
-
-    response = chain.invoke({
-        "job_description": state["job_description"]
-    })
-
-    return {
-        "job_analysis": get_response_text(response)
-    }
+    response = chain.invoke({"job_description": state["job_description"]})
+    return {"job_analysis": get_response_text(response)}
 
 
 # --------------------------------------------------
 # Node 3: Match Resume With Job
 # --------------------------------------------------
 
-def match_resume(state: ResumeState):
-
-    chain = match_prompt | model
+def match_resume(state: ResumeState) -> dict:
+    chain = match_prompt | get_model()
 
     response = chain.invoke({
         "resume_analysis": state["resume_analysis"],
         "job_analysis": state["job_analysis"],
     })
-
-    return {
-        "match_analysis": get_response_text(response)
-    }
+    return {"match_analysis": get_response_text(response)}
 
 
 # --------------------------------------------------
 # Node 4: Calculate ATS Score
 # --------------------------------------------------
 
-def calculate_ats_score(state: ResumeState):
+def calculate_ats_score(state: ResumeState) -> dict:
+    chain = ats_score_prompt | get_model()
 
-    prompt = f"""
-You are an ATS scoring expert.
+    response = chain.invoke({
+        "resume_analysis": state["resume_analysis"],
+        "job_analysis": state["job_analysis"],
+        "match_analysis": state["match_analysis"],
+    })
 
-Based on the resume, job description and matching analysis,
-calculate an ATS compatibility score from 0 to 100.
+    score_text = get_response_text(response).strip()
+    match = re.search(r"\b(100|[1-9]?\d)\b", score_text)
+    score = int(match.group(1)) if match else 0
 
-Resume Analysis:
-{state["resume_analysis"]}
-
-Job Analysis:
-{state["job_analysis"]}
-
-Match Analysis:
-{state["match_analysis"]}
-
-Return ONLY the numerical score.
-
-Example:
-78
-"""
-
-    response = model.invoke(prompt)
-
-    score_text = get_response_text(response)
-
-    try:
-        score = int(score_text.strip())
-        score = max(0, min(100, score))
-
-    except ValueError:
-        score = 0
-
-    return {
-        "ats_score": score
-    }
+    return {"ats_score": max(0, min(100, score))}
 
 
 # --------------------------------------------------
 # Node 5: Generate Improvement Plan
 # --------------------------------------------------
 
-def generate_improvement_plan(state: ResumeState):
-
-    chain = improvement_prompt | model
+def generate_improvement_plan(state: ResumeState) -> dict:
+    chain = improvement_prompt | get_model()
 
     response = chain.invoke({
         "resume_analysis": state["resume_analysis"],
@@ -173,26 +140,16 @@ def generate_improvement_plan(state: ResumeState):
         "match_analysis": state["match_analysis"],
         "ats_score": state["ats_score"],
     })
-
-    return {
-        "improvement_plan": get_response_text(response)
-    }
+    return {"improvement_plan": get_response_text(response)}
 
 
 # --------------------------------------------------
 # Node 6: Generate Improved Resume
 # --------------------------------------------------
 
-def generate_improved_resume(state: ResumeState):
-
-    chain = improved_resume_prompt | model
-
-    # Use the current version of the resume
-    current_resume = (
-        state["improved_resume"]
-        if state.get("improved_resume")
-        else state["resume_text"]
-    )
+def generate_improved_resume(state: ResumeState) -> dict:
+    chain = improved_resume_prompt | get_model()
+    current_resume = state.get("improved_resume") or state["resume_text"]
 
     response = chain.invoke({
         "resume_text": current_resume,
@@ -210,18 +167,18 @@ def generate_improved_resume(state: ResumeState):
 # Node 7: Generate Final Report
 # --------------------------------------------------
 
-def generate_final_report(state: ResumeState):
-
-    chain = final_prompt | model
+def generate_final_report(state: ResumeState) -> dict:
+    chain = final_prompt | get_model()
+    improvement_plan = (
+        state.get("improvement_plan")
+        or "No automated rewrite was needed because the resume already met the target ATS score threshold."
+    )
 
     response = chain.invoke({
         "resume_analysis": state["resume_analysis"],
         "job_analysis": state["job_analysis"],
         "match_analysis": state["match_analysis"],
         "ats_score": state["ats_score"],
-        "improvement_plan": state["improvement_plan"],
+        "improvement_plan": improvement_plan,
     })
-
-    return {
-        "final_report": get_response_text(response)
-    }
+    return {"final_report": get_response_text(response)}

@@ -79,6 +79,30 @@ Be objective and do not invent information.
 )
 
 
+ats_score_prompt = ChatPromptTemplate.from_template(
+    """
+You are an ATS scoring expert.
+
+Based on the resume analysis, job description analysis, and matching analysis,
+calculate an ATS compatibility score from 0 to 100.
+
+Resume Analysis:
+{resume_analysis}
+
+Job Analysis:
+{job_analysis}
+
+Match Analysis:
+{match_analysis}
+
+Return ONLY the integer score between 0 and 100.
+
+Example:
+78
+"""
+)
+
+
 improvement_prompt = ChatPromptTemplate.from_template(
     """
 You are an expert career coach.
@@ -157,6 +181,7 @@ Keep the report clear, professional and actionable.
 Do not invent information.
 """
 )
+
 
 improved_resume_prompt = ChatPromptTemplate.from_template(
     """
