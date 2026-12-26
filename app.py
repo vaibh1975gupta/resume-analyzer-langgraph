@@ -24,6 +24,9 @@ def _run_langgraph(resume_text: str, job_description: str) -> dict:
         "job_analysis": "",
         "match_analysis": "",
         "ats_score": 0,
+        "original_score": 0,
+        "best_score": 0,
+        "best_resume": "",
         "improvement_plan": "",
         "improved_resume": "",
         "final_report": "",
@@ -35,7 +38,9 @@ def _run_langgraph(resume_text: str, job_description: str) -> dict:
 def _render_analysis_result(result: dict, char_count: int, key_prefix: str = "single"):
     """Display persisted LangGraph results and download buttons."""
     ats_score = result["ats_score"]
+    original_score = result.get("original_score", ats_score)
     iterations = result.get("iteration", 0)
+    improved_resume = result.get("best_resume") or result.get("improved_resume")
 
     st.success("Resume analysis completed successfully!")
     st.markdown("---")
@@ -44,7 +49,8 @@ def _render_analysis_result(result: dict, char_count: int, key_prefix: str = "si
     col1, col2, col3, col4 = st.columns(4)
 
     with col1:
-        st.metric("ATS Score", f"{ats_score}/100")
+        delta = f"{ats_score - original_score:+d} vs initial" if iterations > 0 else None
+        st.metric("ATS Score", f"{ats_score}/100", delta=delta)
 
     with col2:
         if ats_score >= 75:
@@ -77,12 +83,12 @@ def _render_analysis_result(result: dict, char_count: int, key_prefix: str = "si
     with st.expander("💼 Job Description Analysis"):
         st.markdown(result["job_analysis"])
 
-    if result.get("improved_resume"):
+    if improved_resume:
         st.markdown("---")
         st.subheader("✨ Improved Resume")
-        st.markdown(result["improved_resume"])
+        st.markdown(improved_resume)
 
-        pdf_file = create_resume_pdf(result["improved_resume"])
+        pdf_file = create_resume_pdf(improved_resume)
         st.download_button(
             label="⬇️ Download Improved Resume PDF",
             data=pdf_file,
@@ -280,9 +286,7 @@ with tab_batch:
                 {
                     "Rank": c["rank"],
                     "Candidate File": c["filename"],
-                    "Hybrid RRF (%)": c["hybrid_score"],
                     "FAISS Semantic (%)": c["semantic_score"],
-                    "BM25 Keyword (%)": c["bm25_score"],
                 }
                 for c in shortlisted
             ],
@@ -292,7 +296,7 @@ with tab_batch:
 
         st.markdown("### Run Deep LangGraph Analysis on a Finalist")
         options = {
-            f"#{c['rank']} — {c['filename']} (Hybrid {c['hybrid_score']}%)": c
+            f"#{c['rank']} — {c['filename']}": c
             for c in shortlisted
         }
         selected_label = st.selectbox("Select candidate", list(options.keys()))

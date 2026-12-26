@@ -1,9 +1,9 @@
 import os
-import re
 from functools import lru_cache
 
 from dotenv import load_dotenv
 from langchain_google_genai import ChatGoogleGenerativeAI
+from pydantic import BaseModel, Field
 
 from state import ResumeState
 from prompts import (
@@ -17,6 +17,10 @@ from prompts import (
 )
 
 load_dotenv()
+
+
+class ATSScore(BaseModel):
+    score: int = Field(ge=0, le=100)
 
 
 # --------------------------------------------------
@@ -46,6 +50,8 @@ def get_model() -> ChatGoogleGenerativeAI:
         temperature=0.2,
         google_api_key=_resolve_gemini_api_key(),
     )
+
+
 # --------------------------------------------------
 # Helper: Normalize LLM response content to string
 # --------------------------------------------------
@@ -112,19 +118,23 @@ def match_resume(state: ResumeState) -> dict:
 # --------------------------------------------------
 
 def calculate_ats_score(state: ResumeState) -> dict:
-    chain = ats_score_prompt | get_model()
+    chain = ats_score_prompt | get_model().with_structured_output(ATSScore)
 
-    response = chain.invoke({
+    score = chain.invoke({
         "resume_analysis": state["resume_analysis"],
         "job_analysis": state["job_analysis"],
         "match_analysis": state["match_analysis"],
-    })
+    }).score
 
-    score_text = get_response_text(response).strip()
-    match = re.search(r"\b(100|[1-9]?\d)\b", score_text)
-    score = int(match.group(1)) if match else 0
+    result: dict = {"ats_score": score}
+    if state["iteration"] == 0:
+        result["original_score"] = score
+        result["best_score"] = score
+    elif score >= state.get("best_score", 0) and state.get("improved_resume"):
+        result["best_score"] = score
+        result["best_resume"] = state["improved_resume"]
 
-    return {"ats_score": max(0, min(100, score))}
+    return result
 
 
 # --------------------------------------------------

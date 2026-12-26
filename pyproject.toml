@@ -1,7 +1,7 @@
 [project]
 name = "resume-analyzer"
 version = "0.1.0"
-description = "AI-powered Resume Analyzer and Iterative Optimizer built with LangGraph, LangChain, Groq, and Streamlit."
+description = "AI-powered Resume Analyzer, Batch Screener, and Iterative Optimizer built with LangGraph, LangChain, Gemini, Hybrid Search (BM25 + FAISS), and Streamlit."
 readme = "README.md"
 authors = [
     { name = "Vaibhav Gupta", email = "vaibhavkumargupta1975@gmail.com" }

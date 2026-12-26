@@ -24,9 +24,18 @@ def extract_resume_text(uploaded_file) -> str:
 def _markdown_inline_to_reportlab(text: str) -> str:
     """Escape XML characters and convert basic Markdown bold/italic to ReportLab tags."""
     safe = escape(text)
+    safe = re.sub(r"\*\*\*(.+?)\*\*\*", r"<b><i>\1</i></b>", safe)
     safe = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", safe)
     safe = re.sub(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)", r"<i>\1</i>", safe)
     return safe
+
+
+def _safe_paragraph(markup: str, fallback_text: str, style: ParagraphStyle) -> Paragraph:
+    """Create a ReportLab Paragraph, falling back to escaped plain text on XML errors."""
+    try:
+        return Paragraph(markup, style)
+    except Exception:
+        return Paragraph(escape(fallback_text), style)
 
 
 def create_resume_pdf(resume_text: str) -> BytesIO:
@@ -70,26 +79,39 @@ def create_resume_pdf(resume_text: str) -> BytesIO:
 
     for raw_line in resume_text.splitlines():
         line = raw_line.strip()
-        if not line or re.fullmatch(r"[-*_]{3,}", line):
+        if not line or line.startswith("```") or re.fullmatch(r"[-*_]{3,}", line):
             continue
 
         heading_match = re.match(r"^#{1,6}\s+(.*)$", line)
         bullet_match = re.match(r"^[-*•]\s+(.*)$", line)
 
         if heading_match:
+            content = heading_match.group(1)
             story.append(
-                Paragraph(_markdown_inline_to_reportlab(heading_match.group(1)), heading_style)
+                _safe_paragraph(
+                    _markdown_inline_to_reportlab(content),
+                    content,
+                    heading_style,
+                )
             )
         elif bullet_match:
+            content = bullet_match.group(1)
             story.append(
-                Paragraph(
-                    f"&bull; {_markdown_inline_to_reportlab(bullet_match.group(1))}",
+                _safe_paragraph(
+                    f"&bull; {_markdown_inline_to_reportlab(content)}",
+                    f"• {content}",
                     bullet_style,
                 )
             )
             story.append(Spacer(1, 4))
         else:
-            story.append(Paragraph(_markdown_inline_to_reportlab(line), body_style))
+            story.append(
+                _safe_paragraph(
+                    _markdown_inline_to_reportlab(line),
+                    line,
+                    body_style,
+                )
+            )
             story.append(Spacer(1, 5))
 
     doc.build(story)
